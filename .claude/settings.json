@@ -1,0 +1,37 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '=== PLANNING REPO SESSION START ===' && echo '' && echo 'Reading registry.yaml for current project state:' && echo '' && cat registry.yaml && echo '' && echo '---' && echo 'IMPORTANT: Read CLAUDE.md for full instructions. If the user wants to continue work, use the /continue skill. Available skills: /new-project, /new-idea, /continue, /iterate, /research, /spike, /export, /status'"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo 'REMINDER: If you were working on an idea, ensure session.md has been updated with current progress, decisions, open questions, and next steps before ending this session.'"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '=== CONTEXT COMPACTION REMINDER ===' && echo '' && echo 'This is an AI-first planning repository. Key files:' && echo '- CLAUDE.md: Full agent instructions' && echo '- registry.yaml: Master project index' && echo '- .claude/skills/: Slash command definitions' && echo '' && echo 'Current registry state:' && cat registry.yaml && echo '' && echo 'Available skills: /new-project, /new-idea, /continue, /iterate, /research, /spike, /export, /status'"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors
+.cursor/
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Spike artifacts
+*.log

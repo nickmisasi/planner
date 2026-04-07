@@ -1,0 +1,11 @@
+name: "{{PROJECT_NAME}}"
+slug: "{{PROJECT_SLUG}}"
+description: "{{DESCRIPTION}}"
+status: active
+repos:
+  - url: "{{REPO_URL}}"
+    local_path: "{{REPO_LOCAL_PATH}}"
+    description: "{{REPO_DESCRIPTION}}"
+    access: public
+created: "{{DATE}}"
+tags: []

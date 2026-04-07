@@ -1,0 +1,927 @@
+#!/usr/bin/env python3
+"""Planning repo CLI — handles scaffolding so the agent doesn't have to."""
+
+import argparse
+import os
+import re
+import sys
+from datetime import date
+
+import yaml
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REGISTRY_PATH = os.path.join(REPO_ROOT, "registry.yaml")
+PROJECTS_DIR = os.path.join(REPO_ROOT, "projects")
+TEMPLATES_DIR = os.path.join(REPO_ROOT, "templates")
+
+
+def load_registry():
+    with open(REGISTRY_PATH, "r") as f:
+        data = yaml.safe_load(f)
+    if data is None or "projects" not in data:
+        return {"projects": []}
+    return data
+
+
+def save_registry(data):
+    with open(REGISTRY_PATH, "w") as f:
+        yaml.dump(data, f, default_flow_style=False, sort_keys=False)
+
+
+def load_template(name, replacements):
+    path = os.path.join(TEMPLATES_DIR, name)
+    with open(path, "r") as f:
+        content = f.read()
+    for key, value in replacements.items():
+        content = content.replace(f"{{{{{key}}}}}", value)
+    return content
+
+
+def today():
+    return date.today().isoformat()
+
+
+# ── new-project ──────────────────────────────────────────────────────────────
+
+def cmd_new_project(args):
+    slug = args.slug
+    project_dir = os.path.join(PROJECTS_DIR, slug)
+
+    if os.path.exists(project_dir):
+        print(f"error: project directory already exists: {project_dir}", file=sys.stderr)
+        sys.exit(1)
+
+    # Build repo list (format: "url|local_path" or just "url")
+    repos = []
+    if args.repos:
+        for entry in args.repos:
+            if "|" in entry:
+                url, local_path = entry.split("|", 1)
+                repos.append({"url": url.strip(), "local_path": local_path.strip(),
+                               "description": "", "access": "public"})
+            else:
+                repos.append({"url": entry.strip(), "local_path": "",
+                               "description": "", "access": "public"})
+
+    tags = [t.strip() for t in args.tags.split(",")] if args.tags else []
+
+    # Create directories
+    ideas_dir = os.path.join(project_dir, "ideas")
+    os.makedirs(ideas_dir, exist_ok=True)
+
+    # Write project.yaml
+    project_data = {
+        "name": args.name,
+        "slug": slug,
+        "description": args.description or "",
+        "status": "active",
+        "repos": repos,
+        "created": today(),
+        "tags": tags,
+    }
+    with open(os.path.join(project_dir, "project.yaml"), "w") as f:
+        yaml.dump(project_data, f, default_flow_style=False, sort_keys=False)
+
+    # Write context.md
+    context = f"""# Context: {args.name}
+
+## Overview
+{args.description or '_No description yet._'}
+
+## Architecture Notes
+_No architecture notes yet. These will be populated as research is conducted._
+
+## Key Decisions
+_None yet._
+
+## External References
+"""
+    if repos:
+        for r in repos:
+            context += f"- {r['url']}\n"
+    else:
+        context += "_No repos linked yet._\n"
+
+    with open(os.path.join(project_dir, "context.md"), "w") as f:
+        f.write(context)
+
+    # Update registry
+    reg = load_registry()
+    reg["projects"].append({
+        "slug": slug,
+        "name": args.name,
+        "status": "active",
+        "ideas": [],
+    })
+    save_registry(reg)
+
+    print(f"Created project: {args.name} ({slug})")
+    print(f"  Directory: {project_dir}")
+    print(f"  Registry updated")
+
+
+# ── new-idea ─────────────────────────────────────────────────────────────────
+
+def cmd_new_idea(args):
+    project_slug = args.project
+    project_dir = os.path.join(PROJECTS_DIR, project_slug)
+
+    if not os.path.exists(project_dir):
+        print(f"error: project not found: {project_slug}", file=sys.stderr)
+        sys.exit(1)
+
+    # Load project metadata for template substitution
+    with open(os.path.join(project_dir, "project.yaml"), "r") as f:
+        project = yaml.safe_load(f)
+    project_name = project.get("name", project_slug)
+
+    # Determine next idea number
+    ideas_dir = os.path.join(project_dir, "ideas")
+    os.makedirs(ideas_dir, exist_ok=True)
+    existing = sorted(os.listdir(ideas_dir)) if os.path.exists(ideas_dir) else []
+    next_num = 1
+    for d in existing:
+        try:
+            num = int(d.split("-")[0])
+            next_num = max(next_num, num + 1)
+        except (ValueError, IndexError):
+            pass
+    idea_id = f"{next_num:03d}"
+
+    idea_slug = args.slug
+    dir_name = f"{idea_id}-{idea_slug}"
+    idea_dir = os.path.join(ideas_dir, dir_name)
+
+    if os.path.exists(idea_dir):
+        print(f"error: idea directory already exists: {idea_dir}", file=sys.stderr)
+        sys.exit(1)
+
+    # Create directories
+    os.makedirs(os.path.join(idea_dir, "spikes"), exist_ok=True)
+
+    # Common replacements
+    replacements = {
+        "IDEA_NAME": args.name,
+        "PROJECT_NAME": project_name,
+        "DATE": today(),
+        "TOPIC_1": "Topic 1",
+        "PHASE_NAME": "MVP",
+    }
+
+    # Write templated files
+    for template_name in ["spec.md", "research.md", "session.md", "assumptions.md"]:
+        content = load_template(template_name, replacements)
+        with open(os.path.join(idea_dir, template_name), "w") as f:
+            f.write(content)
+
+    # If initial description provided, seed the spec
+    if args.description:
+        spec_path = os.path.join(idea_dir, "spec.md")
+        with open(spec_path, "r") as f:
+            spec = f.read()
+        spec = spec.replace(
+            "_What context does the reader need? What problem exists today?_",
+            args.description,
+        )
+        with open(spec_path, "w") as f:
+            f.write(spec)
+
+    # Update registry
+    reg = load_registry()
+    for proj in reg["projects"]:
+        if proj["slug"] == project_slug:
+            proj.setdefault("ideas", []).append({
+                "id": idea_id,
+                "slug": idea_slug,
+                "name": args.name,
+                "status": "idea",
+                "last_session": today(),
+            })
+            break
+    else:
+        print(f"warning: project {project_slug} not found in registry, adding entry", file=sys.stderr)
+        reg["projects"].append({
+            "slug": project_slug,
+            "name": project_name,
+            "status": "active",
+            "ideas": [{
+                "id": idea_id,
+                "slug": idea_slug,
+                "name": args.name,
+                "status": "idea",
+                "last_session": today(),
+            }],
+        })
+    save_registry(reg)
+
+    print(f"Created idea: {args.name}")
+    print(f"  ID: {idea_id}")
+    print(f"  Directory: {idea_dir}")
+    print(f"  Files: spec.md, research.md, session.md, assumptions.md, spikes/")
+    print(f"  Registry updated")
+
+
+# ── update-registry ──────────────────────────────────────────────────────────
+
+def cmd_update_registry(args):
+    reg = load_registry()
+
+    for proj in reg["projects"]:
+        if proj["slug"] == args.project:
+            if args.idea:
+                # Update idea-level field
+                for idea in proj.get("ideas", []):
+                    if idea["slug"] == args.idea or idea["id"] == args.idea:
+                        idea[args.field] = args.value
+                        save_registry(reg)
+                        print(f"Updated {args.project}/{args.idea}: {args.field} = {args.value}")
+                        return
+                print(f"error: idea not found: {args.idea}", file=sys.stderr)
+                sys.exit(1)
+            else:
+                # Update project-level field
+                proj[args.field] = args.value
+                save_registry(reg)
+                print(f"Updated {args.project}: {args.field} = {args.value}")
+                return
+
+    print(f"error: project not found: {args.project}", file=sys.stderr)
+    sys.exit(1)
+
+
+# ── new-spike ────────────────────────────────────────────────────────────────
+
+def cmd_new_spike(args):
+    project_slug = args.project
+    idea_dir = _resolve_idea_dir(project_slug, args.idea)
+
+    spike_dir = os.path.join(idea_dir, "spikes", args.slug)
+    if os.path.exists(spike_dir):
+        print(f"error: spike directory already exists: {spike_dir}", file=sys.stderr)
+        sys.exit(1)
+
+    os.makedirs(spike_dir, exist_ok=True)
+
+    readme = f"""# Spike: {args.name}
+
+## Question
+{args.question or '_What are we trying to find out?_'}
+
+## Approach
+{args.approach or '_How we will test it_'}
+
+## Success Criteria
+{args.criteria or '_What result we are looking for_'}
+
+## Results
+_Pending..._
+
+## Conclusion
+_Pending..._
+"""
+    with open(os.path.join(spike_dir, "README.md"), "w") as f:
+        f.write(readme)
+
+    print(f"Created spike: {args.name}")
+    print(f"  Directory: {spike_dir}")
+    print(f"  README.md created")
+
+
+# ── update-session ───────────────────────────────────────────────────────────
+
+def cmd_update_session(args):
+    project_slug = args.project
+    idea_dir = _resolve_idea_dir(project_slug, args.idea)
+    session_path = os.path.join(idea_dir, "session.md")
+
+    if not os.path.exists(session_path):
+        print(f"error: session.md not found: {session_path}", file=sys.stderr)
+        sys.exit(1)
+
+    with open(session_path, "r") as f:
+        content = f.read()
+
+    if args.phase:
+        content = re.sub(
+            r"(## Current Phase\n).*",
+            rf"\g<1>{args.phase}",
+            content,
+        )
+
+    # Always bump Last Updated
+    content = re.sub(
+        r"(## Last Updated\n).*",
+        rf"\g<1>{today()}",
+        content,
+    )
+
+    if args.summary:
+        content = re.sub(
+            r"(## Summary of Progress\n).*?(?=\n## )",
+            rf"\g<1>{args.summary}\n\n",
+            content,
+            flags=re.DOTALL,
+        )
+
+    if args.add_decision:
+        # Append a decision bullet under Key Decisions
+        content = re.sub(
+            r"(## Key Decisions Made\n)(.*?)(?=\n## )",
+            lambda m: _append_bullet(m, args.add_decision),
+            content,
+            flags=re.DOTALL,
+        )
+
+    if args.add_next_step:
+        # Append a numbered item under Next Steps
+        content = re.sub(
+            r"(## Next Steps\n)(.*?)(?=\n## |\Z)",
+            lambda m: _append_numbered(m, args.add_next_step),
+            content,
+            flags=re.DOTALL,
+        )
+
+    if args.set_next_steps:
+        # Replace entire Next Steps section
+        steps_text = ""
+        for i, step in enumerate(args.set_next_steps, 1):
+            steps_text += f"{i}. {step}\n"
+        content = re.sub(
+            r"(## Next Steps\n).*?(?=\n## |\Z)",
+            rf"\g<1>{steps_text}",
+            content,
+            flags=re.DOTALL,
+        )
+
+    with open(session_path, "w") as f:
+        f.write(content)
+
+    print(f"Updated session.md for {project_slug}/{args.idea}")
+    if args.phase:
+        print(f"  Phase: {args.phase}")
+    print(f"  Last Updated: {today()}")
+
+
+def _append_bullet(match, text):
+    header = match.group(1)
+    body = match.group(2).rstrip()
+    # Remove placeholder if it's the only content
+    if body.strip() == "_None yet._":
+        body = ""
+    return f"{header}{body}\n- {text}\n\n"
+
+
+def _append_numbered(match, text):
+    header = match.group(1)
+    body = match.group(2).rstrip()
+    # Find the last number
+    numbers = re.findall(r"^(\d+)\.", body, re.MULTILINE)
+    next_num = int(numbers[-1]) + 1 if numbers else 1
+    return f"{header}{body}\n{next_num}. {text}\n"
+
+
+def _resolve_idea_dir(project_slug, idea_ref):
+    """Resolve an idea reference (slug, id, or NNN-slug dir name) to its directory path."""
+    ideas_dir = os.path.join(PROJECTS_DIR, project_slug, "ideas")
+    if not os.path.exists(ideas_dir):
+        print(f"error: no ideas directory for project: {project_slug}", file=sys.stderr)
+        sys.exit(1)
+
+    for d in sorted(os.listdir(ideas_dir)):
+        parts = d.split("-", 1)
+        if len(parts) == 2:
+            if d == idea_ref or parts[0] == idea_ref or parts[1] == idea_ref:
+                return os.path.join(ideas_dir, d)
+
+    print(f"error: idea not found: {idea_ref} in project {project_slug}", file=sys.stderr)
+    sys.exit(1)
+
+
+# ── complete-milestone ──────────────────────────────────────────────────────
+
+def cmd_complete_milestone(args):
+    """Archive current idea files into a milestone folder and reset working files."""
+    import shutil
+
+    project_slug = args.project
+    idea_dir = _resolve_idea_dir(project_slug, args.idea)
+
+    # Load project metadata for template substitution
+    with open(os.path.join(PROJECTS_DIR, project_slug, "project.yaml"), "r") as f:
+        project = yaml.safe_load(f)
+    project_name = project.get("name", project_slug)
+
+    # Determine idea name from spec.md header
+    spec_path = os.path.join(idea_dir, "spec.md")
+    idea_name = args.idea
+    if os.path.exists(spec_path):
+        with open(spec_path, "r") as f:
+            first_line = f.readline().strip()
+            if first_line.startswith("# "):
+                idea_name = first_line[2:].strip()
+
+    # Determine milestone number
+    milestones_dir = os.path.join(idea_dir, "milestones")
+    os.makedirs(milestones_dir, exist_ok=True)
+    existing = sorted(os.listdir(milestones_dir)) if os.path.exists(milestones_dir) else []
+    next_num = 1
+    for d in existing:
+        if d.startswith("m") and "-" in d:
+            try:
+                num = int(d.split("-", 1)[0][1:])
+                next_num = max(next_num, num + 1)
+            except (ValueError, IndexError):
+                pass
+    milestone_id = f"m{next_num}"
+
+    slug = args.slug
+    milestone_dir_name = f"{milestone_id}-{slug}"
+    milestone_dir = os.path.join(milestones_dir, milestone_dir_name)
+
+    if os.path.exists(milestone_dir):
+        print(f"error: milestone directory already exists: {milestone_dir}", file=sys.stderr)
+        sys.exit(1)
+
+    os.makedirs(milestone_dir, exist_ok=True)
+
+    # Archive current files
+    files_to_archive = ["spec.md", "research.md", "assumptions.md", "session.md"]
+    for fname in files_to_archive:
+        src = os.path.join(idea_dir, fname)
+        if os.path.exists(src):
+            shutil.copy2(src, os.path.join(milestone_dir, fname))
+
+    # Archive spikes directory
+    spikes_src = os.path.join(idea_dir, "spikes")
+    spikes_dst = os.path.join(milestone_dir, "spikes")
+    if os.path.exists(spikes_src) and os.listdir(spikes_src):
+        shutil.copytree(spikes_src, spikes_dst)
+
+    # Write SUMMARY.md placeholder (the skill will fill this in with real content)
+    summary_content = f"""# Milestone {next_num}: {args.name}
+
+> **Completed:** {today()}
+> **Status:** {args.outcome or 'completed'}
+
+## Summary
+{args.summary or '_Summary to be written by the orchestrating agent._'}
+
+## Key Outcomes
+- _To be filled in_
+
+## Key Decisions
+- _Carried from session.md_
+
+## What Carried Forward
+- _What from this milestone feeds into the next one_
+"""
+    with open(os.path.join(milestone_dir, "SUMMARY.md"), "w") as f:
+        f.write(summary_content)
+
+    # Create/update MILESTONES.md at idea root
+    milestones_index_path = os.path.join(idea_dir, "MILESTONES.md")
+    if os.path.exists(milestones_index_path):
+        with open(milestones_index_path, "r") as f:
+            milestones_content = f.read()
+    else:
+        milestones_content = f"""# Milestones: {idea_name}
+
+> **Project:** {project_name}
+
+This file provides historical context for agents working on this idea.
+Read this to understand what happened in previous milestones before starting new work.
+
+---
+
+"""
+
+    # Append new milestone entry
+    milestones_content += f"""### Milestone {next_num}: {args.name} ({today()})
+**Slug:** `{milestone_dir_name}` | **Outcome:** {args.outcome or 'completed'}
+
+{args.summary or '_Summary to be written._'}
+
+**Archived files:** `milestones/{milestone_dir_name}/`
+
+---
+
+"""
+    with open(milestones_index_path, "w") as f:
+        f.write(milestones_content)
+
+    # Reset working files from templates
+    replacements = {
+        "IDEA_NAME": idea_name,
+        "PROJECT_NAME": project_name,
+        "DATE": today(),
+        "TOPIC_1": "Topic 1",
+        "PHASE_NAME": "TBD",
+    }
+
+    if not args.keep_files:
+        for template_name in ["spec.md", "research.md", "session.md", "assumptions.md"]:
+            content = load_template(template_name, replacements)
+            with open(os.path.join(idea_dir, template_name), "w") as f:
+                f.write(content)
+
+        # Clear spikes directory
+        spikes_dir = os.path.join(idea_dir, "spikes")
+        if os.path.exists(spikes_dir):
+            for item in os.listdir(spikes_dir):
+                item_path = os.path.join(spikes_dir, item)
+                if os.path.isdir(item_path):
+                    shutil.rmtree(item_path)
+                else:
+                    os.remove(item_path)
+
+    # Update registry with current milestone
+    reg = load_registry()
+    for proj in reg["projects"]:
+        if proj["slug"] == project_slug:
+            for idea in proj.get("ideas", []):
+                if idea["slug"] == args.idea or idea["id"] == args.idea:
+                    idea["current_milestone"] = next_num + 1
+                    idea["last_session"] = today()
+                    break
+            break
+    save_registry(reg)
+
+    print(f"Completed milestone: {args.name}")
+    print(f"  Milestone ID: {milestone_id}")
+    print(f"  Archived to: {milestone_dir}")
+    print(f"  MILESTONES.md: {'created' if next_num == 1 else 'updated'}")
+    if not args.keep_files:
+        print(f"  Working files: reset from templates")
+    else:
+        print(f"  Working files: kept (--keep-files)")
+    print(f"  Now on milestone: {next_num + 1}")
+
+
+# ── create-worktrees ─────────────────────────────────────────────────────────
+
+def cmd_create_worktrees(args):
+    """Create worktrees across multiple repos with a consistent branch name."""
+    import subprocess
+    import json
+
+    branch = args.branch
+    repo_paths = args.repos
+    base_branch = args.base or "main"
+    results = []
+
+    for repo_path in repo_paths:
+        expanded = os.path.expanduser(repo_path)
+        if not os.path.isdir(expanded):
+            results.append({
+                "repo": repo_path,
+                "status": "error",
+                "message": f"Directory not found: {expanded}",
+            })
+            continue
+
+        try:
+            result = subprocess.run(
+                ["wt", "co", branch, "-b", base_branch, "--json"],
+                cwd=expanded,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            output = result.stdout.strip()
+            # wt --json outputs JSON; parse it for the worktree path
+            try:
+                wt_result = json.loads(output)
+                worktree_path = wt_result.get("worktree_path", "")
+                results.append({
+                    "repo": repo_path,
+                    "status": "ok",
+                    "worktree_path": worktree_path,
+                    "branch": branch,
+                })
+            except json.JSONDecodeError:
+                # Fallback: wt may have printed non-JSON (e.g., already exists)
+                results.append({
+                    "repo": repo_path,
+                    "status": "ok" if result.returncode == 0 else "error",
+                    "message": output or result.stderr.strip(),
+                    "branch": branch,
+                })
+        except subprocess.TimeoutExpired:
+            results.append({
+                "repo": repo_path,
+                "status": "error",
+                "message": "Timed out creating worktree",
+            })
+        except Exception as e:
+            results.append({
+                "repo": repo_path,
+                "status": "error",
+                "message": str(e),
+            })
+
+    # Print results
+    ok = [r for r in results if r["status"] == "ok"]
+    errors = [r for r in results if r["status"] == "error"]
+
+    if ok:
+        print(f"Created worktrees for branch '{branch}':")
+        for r in ok:
+            path = r.get("worktree_path", r.get("message", ""))
+            print(f"  {r['repo']} -> {path}")
+
+    if errors:
+        print("Errors:")
+        for r in errors:
+            print(f"  {r['repo']}: {r['message']}")
+
+    # Print /add-dir suggestion
+    if ok:
+        paths = [r.get("worktree_path", "") for r in ok if r.get("worktree_path")]
+        if paths:
+            print(f"\nTo add these worktrees to your Claude Code session, run:")
+            for p in paths:
+                print(f"  /add-dir {p}")
+
+    sys.exit(1 if errors and not ok else 0)
+
+
+# ── add-future-milestone ─────────────────────────────────────────────────────
+
+def cmd_add_future_milestone(args):
+    """Add a future milestone idea to the MILESTONES.md backlog section."""
+    project_slug = args.project
+    idea_dir = _resolve_idea_dir(project_slug, args.idea)
+
+    # Load project metadata
+    with open(os.path.join(PROJECTS_DIR, project_slug, "project.yaml"), "r") as f:
+        project = yaml.safe_load(f)
+    project_name = project.get("name", project_slug)
+
+    # Determine idea name from spec.md header
+    spec_path = os.path.join(idea_dir, "spec.md")
+    idea_name = args.idea
+    if os.path.exists(spec_path):
+        with open(spec_path, "r") as f:
+            first_line = f.readline().strip()
+            if first_line.startswith("# "):
+                idea_name = first_line[2:].strip()
+
+    milestones_path = os.path.join(idea_dir, "MILESTONES.md")
+
+    # Create MILESTONES.md if it doesn't exist yet
+    if not os.path.exists(milestones_path):
+        content = f"""# Milestones: {idea_name}
+
+> **Project:** {project_name}
+
+This file provides historical context for agents working on this idea.
+Read this to understand what happened in previous milestones before starting new work.
+
+---
+
+## Future Milestones
+
+"""
+    else:
+        with open(milestones_path, "r") as f:
+            content = f.read()
+
+        # Add Future Milestones section if it doesn't exist
+        if "## Future Milestones" not in content:
+            content = content.rstrip() + "\n\n## Future Milestones\n\n"
+
+    # Determine next future milestone number
+    existing_nums = re.findall(r"^### F(\d+):", content, re.MULTILINE)
+    next_num = max((int(n) for n in existing_nums), default=0) + 1
+
+    # Build the entry
+    current_ms = args.current_milestone
+    if current_ms is None:
+        # Try to infer from registry
+        reg = load_registry()
+        for proj in reg["projects"]:
+            if proj["slug"] == project_slug:
+                for idea in proj.get("ideas", []):
+                    if idea["slug"] == args.idea or idea["id"] == args.idea:
+                        current_ms = idea.get("current_milestone", 1)
+                        break
+                break
+
+    entry = f"### F{next_num}: {args.name}\n"
+    entry += f"> Added during milestone {current_ms or '?'} ({today()})\n\n"
+    entry += f"{args.description}\n"
+    if args.trigger:
+        entry += f"\n**Triggered by:** {args.trigger}\n"
+    entry += "\n---\n\n"
+
+    content += entry
+
+    with open(milestones_path, "w") as f:
+        f.write(content)
+
+    print(f"Added future milestone: F{next_num}: {args.name}")
+    print(f"  File: {milestones_path}")
+    if current_ms:
+        print(f"  Captured during: milestone {current_ms}")
+
+
+# ── status ───────────────────────────────────────────────────────────────────
+
+def cmd_status(args):
+    reg = load_registry()
+
+    if not reg["projects"]:
+        print("No projects yet.")
+        return
+
+    active = [p for p in reg["projects"] if p.get("status") == "active"]
+    paused = [p for p in reg["projects"] if p.get("status") == "paused"]
+    archived = [p for p in reg["projects"] if p.get("status") == "archived"]
+
+    def print_project(proj):
+        ideas = proj.get("ideas", [])
+        print(f"\n  {proj['name']} ({proj['slug']}) — {len(ideas)} idea(s)")
+        if ideas:
+            for idea in ideas:
+                confidence = _get_confidence(proj["slug"], idea)
+                conf_str = f"{confidence}/10" if confidence else "—"
+                print(f"    [{idea.get('status', '?'):>12}] {idea['name']} "
+                      f"(last: {idea.get('last_session', '?')}, confidence: {conf_str})")
+
+    print("=== Planning Dashboard ===\n")
+    print(f"Active ({len(active)}):")
+    for p in active:
+        print_project(p)
+
+    if paused:
+        print(f"\nPaused ({len(paused)}):")
+        for p in paused:
+            print_project(p)
+
+    if archived:
+        print(f"\nArchived ({len(archived)}):")
+        for p in archived:
+            print_project(p)
+
+    # Summary
+    all_ideas = [i for p in reg["projects"] for i in p.get("ideas", [])]
+    ready = [i for i in all_ideas if i.get("status") == "ready"]
+    stale = [i for i in all_ideas
+             if i.get("last_session") and i["last_session"] < _stale_cutoff()]
+    print(f"\n--- Summary ---")
+    print(f"  Projects: {len(reg['projects'])}  Ideas: {len(all_ideas)}  "
+          f"Ready: {len(ready)}  Stale (>30d): {len(stale)}")
+
+
+def _get_confidence(project_slug, idea):
+    """Try to read the overall confidence from assumptions.md."""
+    idea_dirs = _find_idea_dir(project_slug, idea)
+    if not idea_dirs:
+        return None
+    assumptions_path = os.path.join(idea_dirs, "assumptions.md")
+    if not os.path.exists(assumptions_path):
+        return None
+    try:
+        with open(assumptions_path, "r") as f:
+            for line in f:
+                if "Overall Confidence:" in line:
+                    # Extract number from "## Overall Confidence: X/10"
+                    part = line.split("Overall Confidence:")[1].strip()
+                    num = part.split("/")[0].strip()
+                    if num.isdigit():
+                        return int(num)
+    except Exception:
+        pass
+    return None
+
+
+def _find_idea_dir(project_slug, idea):
+    """Find the idea's directory by matching id or slug."""
+    ideas_dir = os.path.join(PROJECTS_DIR, project_slug, "ideas")
+    if not os.path.exists(ideas_dir):
+        return None
+    for d in os.listdir(ideas_dir):
+        # Directory format: NNN-slug
+        parts = d.split("-", 1)
+        if len(parts) == 2:
+            if parts[0] == idea.get("id") or parts[1] == idea.get("slug"):
+                return os.path.join(ideas_dir, d)
+        if d == f"{idea.get('id')}-{idea.get('slug')}":
+            return os.path.join(ideas_dir, d)
+    return None
+
+
+def _stale_cutoff():
+    from datetime import timedelta
+    return (date.today() - timedelta(days=30)).isoformat()
+
+
+# ── main ─────────────────────────────────────────────────────────────────────
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="planning",
+        description="Planning repo CLI — scaffolding and registry management",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # new-project
+    np = sub.add_parser("new-project", help="Scaffold a new project")
+    np.add_argument("--name", required=True, help="Project display name")
+    np.add_argument("--slug", required=True, help="URL-safe project slug")
+    np.add_argument("--description", default="", help="One-line description")
+    np.add_argument("--repos", nargs="*", help="Repository URLs")
+    np.add_argument("--tags", default="", help="Comma-separated tags")
+
+    # new-idea
+    ni = sub.add_parser("new-idea", help="Add an idea to a project")
+    ni.add_argument("--project", required=True, help="Project slug")
+    ni.add_argument("--name", required=True, help="Idea display name")
+    ni.add_argument("--slug", required=True, help="URL-safe idea slug")
+    ni.add_argument("--description", default="", help="Initial description to seed spec")
+
+    # update-registry
+    ur = sub.add_parser("update-registry", help="Update a field in the registry")
+    ur.add_argument("--project", required=True, help="Project slug")
+    ur.add_argument("--idea", default=None, help="Idea slug or ID (omit for project-level)")
+    ur.add_argument("--field", required=True, help="Field name to update")
+    ur.add_argument("--value", required=True, help="New value")
+
+    # new-spike
+    ns = sub.add_parser("new-spike", help="Scaffold a new spike experiment")
+    ns.add_argument("--project", required=True, help="Project slug")
+    ns.add_argument("--idea", required=True, help="Idea slug, ID, or dir name")
+    ns.add_argument("--name", required=True, help="Spike display name")
+    ns.add_argument("--slug", required=True, help="URL-safe spike slug (directory name)")
+    ns.add_argument("--question", default="", help="What are we trying to find out?")
+    ns.add_argument("--approach", default="", help="How we will test it")
+    ns.add_argument("--criteria", default="", help="What result we are looking for")
+
+    # update-session
+    us = sub.add_parser("update-session", help="Update fields in an idea's session.md")
+    us.add_argument("--project", required=True, help="Project slug")
+    us.add_argument("--idea", required=True, help="Idea slug, ID, or dir name")
+    us.add_argument("--phase", default=None, help="Set current phase")
+    us.add_argument("--summary", default=None, help="Replace summary of progress")
+    us.add_argument("--add-decision", default=None, help="Append a key decision")
+    us.add_argument("--add-next-step", default=None, help="Append a next step")
+    us.add_argument("--set-next-steps", nargs="*", default=None,
+                    help="Replace all next steps (pass multiple strings)")
+
+    # create-worktrees
+    cw = sub.add_parser("create-worktrees", help="Create worktrees across repos for a branch")
+    cw.add_argument("--branch", required=True, help="Branch name to create (e.g., IDEA-001-add-filtering)")
+    cw.add_argument("--repos", nargs="+", required=True, help="Local repo paths to create worktrees in")
+    cw.add_argument("--base", default=None, help="Base branch (defaults to main)")
+
+    # complete-milestone
+    cm = sub.add_parser("complete-milestone", help="Archive current idea files as a completed milestone")
+    cm.add_argument("--project", required=True, help="Project slug")
+    cm.add_argument("--idea", required=True, help="Idea slug, ID, or dir name")
+    cm.add_argument("--name", required=True, help="Milestone display name")
+    cm.add_argument("--slug", required=True, help="URL-safe milestone slug (directory name)")
+    cm.add_argument("--summary", default="", help="Brief summary of what was accomplished")
+    cm.add_argument("--outcome", default="completed",
+                    help="Outcome status (completed, partial, pivoted)")
+    cm.add_argument("--keep-files", action="store_true",
+                    help="Keep current working files instead of resetting from templates")
+
+    # add-future-milestone
+    afm = sub.add_parser("add-future-milestone",
+                         help="Add a future milestone idea to MILESTONES.md backlog")
+    afm.add_argument("--project", required=True, help="Project slug")
+    afm.add_argument("--idea", required=True, help="Idea slug, ID, or dir name")
+    afm.add_argument("--name", required=True, help="Future milestone name")
+    afm.add_argument("--description", required=True, help="Brief description of the future milestone")
+    afm.add_argument("--trigger", default="",
+                     help="What prompted this idea (context for why it was captured)")
+    afm.add_argument("--current-milestone", type=int, default=None,
+                     help="Current milestone number when this was captured")
+
+    # status
+    sub.add_parser("status", help="Show planning dashboard")
+
+    args = parser.parse_args()
+
+    if args.command == "new-project":
+        cmd_new_project(args)
+    elif args.command == "new-idea":
+        cmd_new_idea(args)
+    elif args.command == "update-registry":
+        cmd_update_registry(args)
+    elif args.command == "new-spike":
+        cmd_new_spike(args)
+    elif args.command == "update-session":
+        cmd_update_session(args)
+    elif args.command == "create-worktrees":
+        cmd_create_worktrees(args)
+    elif args.command == "complete-milestone":
+        cmd_complete_milestone(args)
+    elif args.command == "add-future-milestone":
+        cmd_add_future_milestone(args)
+    elif args.command == "status":
+        cmd_status(args)
+
+
+if __name__ == "__main__":
+    main()
