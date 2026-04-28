@@ -63,7 +63,7 @@ The skill scaffolds the idea, registers it, and creates the planning files the a
 
 After creating an idea, give the agent everything you know: what you want to accomplish, where you think the solution should go, constraints, guesses, unknowns, examples, and any relevant context. This does not need to be polished. The goal is to give the agent enough raw material to research, organize, and challenge the plan.
 
-If the idea touches codebases listed in the project, the planner can create worktrees for those repositories using the `IDEA-00x` slug. You will need the `wt` CLI installed for this workflow. When prompted, use `/add-dir` for any relevant worktree directories so the agent can access them.
+If the idea touches codebases listed in the project, the planner can create worktrees for those repositories using the `IDEA-00x` slug. You will need the [`wt` CLI](https://github.com/nickmisasi/wt) installed for this workflow. When prompted, use `/add-dir` for any relevant worktree directories so the agent can access them.
 
 ### Research and Evidence
 
@@ -123,7 +123,7 @@ This file describes the phased execution order across repositories, including wh
 
 ### Execute With Team Implementation
 
-After `/implement`, clear or reset your agent context if needed, then use `/continue` to reload the idea before handing off to `/teamimplement` if that skill is available in your environment.
+After `/implement`, clear or reset your agent context if needed, then use `/continue` to reload the idea before handing off to the [`/teamimplement` skill](https://github.com/mattermost/mattermost-ai-marketplace/tree/main/plugins/teamimplement) if that skill is available in your environment.
 
 `/teamimplement` consumes the repo-local `.planning/PLAN.md` files and the orchestration plan. It breaks the work into tasks, spins up a team of agents, and runs each phase through a deeper cycle:
 
@@ -189,7 +189,7 @@ planning/
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (or another AI coding agent that reads `AGENTS.md`)
 - Python 3 (for `bin/planning` CLI)
 - `PyYAML` (`pip install pyyaml`)
-- `wt` CLI (for creating and managing implementation worktrees)
+- [`wt` CLI](https://github.com/nickmisasi/wt) (for creating and managing implementation worktrees)
 - `gh` CLI (optional, for GitHub integration)
 
 ## Customization
