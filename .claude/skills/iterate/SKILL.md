@@ -65,26 +65,42 @@ Overall Confidence: X/10
 ### 4. Update assumptions.md
 Write the full assumptions table and scores to `assumptions.md`. Include an iteration log entry with the date and what changed.
 
-### 5. User Addresses Assumptions
-The user will now work to address assumptions. They may:
-- **Provide information**: "Actually, I know the API supports X because..."
-  -> Update the assumption's confidence and notes
-- **Make a decision**: "Let's go with PostgreSQL only"
-  -> Update the assumption to addressed, update the spec
-- **Request a spike**: "Let's test that API assumption"
-  -> Trigger the `/spike` skill
-- **Ask for research**: "Can you look into whether the library supports..."
-  -> Trigger the `/research` skill
-- **Defer**: "Let's flag that for later"
-  -> Keep the assumption open but note it's deferred
+### 5. Review Assumptions One at a Time
+After writing `assumptions.md`, iterate through assumptions individually in **increasing confidence score order** (lowest confidence first). Do not ask the user to resolve the full table at once.
+
+For each assumption:
+1. Present focused context before asking the question:
+   - **What**: Restate the assumption in plain language.
+   - **Where**: Point to the relevant spec section, research finding, codebase area, or dependency that makes the assumption matter.
+   - **How**: Explain how the assumption affects scope, architecture, sequencing, risk, or implementation choices.
+   - **Why now**: Briefly explain why resolving this assumption is the next best use of iteration time.
+2. Recommend the best next action and explain why. The recommendation might be accepting the assumption, changing the spec, doing targeted research, running a spike, deferring, or dropping scope.
+3. Use the `AskUserQuestion` tool to ask the user how they want to address the assumption. Provide a small set of clear options:
+   - Include one **Recommended** option that names the recommended approach and gives the reason in the option text.
+   - Include other realistic paths, such as "Research this", "Run a spike", "Defer for later", or "Change the spec".
+   - Include an "Other / I'll answer in prose" option so the user can free-form respond. If the available question tool does not support free-form input directly, explicitly tell the user they can choose that option and reply with details in chat.
+4. Act on the user's response:
+   - **Provide information**: "Actually, I know the API supports X because..."
+     -> Update the assumption's confidence and notes.
+   - **Make a decision**: "Let's go with PostgreSQL only"
+     -> Update the assumption to addressed and update the spec.
+   - **Request a spike**: "Let's test that API assumption"
+     -> Trigger the `/spike` skill.
+   - **Ask for research**: "Can you look into whether the library supports..."
+     -> Trigger the `/research` skill.
+   - **Defer**: "Let's flag that for later"
+     -> Keep the assumption open but note it's deferred.
+
+Continue this loop assumption-by-assumption until the user stops, asks to jump to a different assumption, or all assumptions are addressed.
 
 ### 6. Re-score and Repeat
-After the user addresses one or more assumptions:
+After the user addresses each assumption:
 1. Update `assumptions.md` with new scores and statuses
 2. Update `spec.md` if any decisions were made that affect the spec
 3. Re-present the updated assumptions table with new scores
 4. Highlight what changed since last iteration
 5. Give a new overall confidence score
+6. Move to the next open assumption with the lowest confidence score
 
 ### 7. Completion
 The iteration loop continues until the user is satisfied. When they indicate they're done:

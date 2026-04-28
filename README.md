@@ -119,7 +119,7 @@ The idea also gets an orchestration plan:
 IMPL_ORCHESTRATION_PLAN.md
 ```
 
-This file describes the phased execution order across repositories, including what can run in parallel and what should be reviewed between phases.
+This file describes the phased execution order across repositories, including what can run in parallel and what should be reviewed between phases. This plan also provides guidance for discrete points where atomic commits can be made. This can help with review later.
 
 ### Execute With Team Implementation
 
